@@ -1814,7 +1814,7 @@ async init() {
 
   addFormBlock(type = null, index = null) {
     const blockId = Date.now().toString();
-    const fieldName = type ? this.generateFieldName(type) : 'Delete this and type @ to select input type';
+    const fieldName = type ? this.generateFieldName(type) : 'field_name';
     
     const field = {
       id: blockId,
@@ -1914,7 +1914,12 @@ generateFieldName(type) {
       const config = this.formConfig.form_input_types[field.type] || this.formConfig.form_input_types.text;
       const icon = config.icon || 'fas fa-question-circle';
       
-      const fieldNameDisplay = field.required ? `${field.name}*` : field.name;
+      const fieldLabelDisplay = field.label || '';
+      const fieldLabelValue = fieldLabelDisplay
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
       
       block.innerHTML = `
         <div class="fb-drag-handle">
@@ -1924,7 +1929,7 @@ generateFieldName(type) {
           <i class="fas fa-plus"></i>
         </button>
         <div class="fb-input-area">
-          <input type="text" class="fb-input-main" placeholder=" " value="${fieldNameDisplay}">
+          <input type="text" class="fb-input-main" placeholder=" " value="${fieldLabelValue}">
           <div class="fb-placeholder-text">${field.placeholder || ''}</div>
           <div class="fb-dropdown">
             ${Object.entries(this.formConfig.form_input_types).map(([key, config]) => `
@@ -1967,11 +1972,14 @@ generateFieldName(type) {
       
       input.addEventListener('blur', () => {
         block.classList.remove('fb-selected');
-        const nameWithoutAsterisk = input.value.replace(/\*$/, '');
-        this.updateFieldName(field.id, nameWithoutAsterisk);
+        const question = input.value.replace(/@$/, '');
+        this.updateFieldLabel(field.id, question);
       });
       
       input.addEventListener('input', (e) => {
+        const question = input.value.replace(/@$/, '');
+        this.updateFieldLabel(field.id, question);
+
         if (e.data === '@') {
           this.showDropdown(dropdown, field.id);
         } else {
@@ -2008,8 +2016,7 @@ generateFieldName(type) {
       
       requiredToggle.addEventListener('change', () => {
         this.updateFieldRequired(field.id, requiredToggle.checked);
-        const newValue = requiredToggle.checked ? `${field.name}*` : field.name;
-        input.value = newValue;
+        input.value = field.label || '';
       });
     });
     
@@ -2134,39 +2141,65 @@ generateFieldName(type) {
     }
   }
 
-  updateFieldName(fieldId, name) {
+  generateUniqueFieldName(value, fieldId) {
+    const base = String(value || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'field';
+
+    const existing = new Set(
+      this.formData.fields
+        .filter(field => field.id !== fieldId)
+        .map(field => field.name)
+    );
+
+    let candidate = base;
+    let suffix = 2;
+
+    while (existing.has(candidate)) {
+      candidate = `${base}_${suffix++}`;
+    }
+
+    return candidate;
+  }
+
+  updateFieldLabel(fieldId, label) {
     const field = this.formData.fields.find(f => f.id === fieldId);
+
     if (field) {
-      field.name = name;
-      field.attributes.name = name;
-      
-      if (name.includes('-') && name !== 'datetime-local' && field.type !== 'dynamicSingleSelect') {
-        field.type = 'dynamicSingleSelect';
-        field.attributes.validation = { options: [], dynamic_options: {} };
-      }
-      
+      field.label = label;
+      field.name = this.generateUniqueFieldName(label, fieldId);
+      field.attributes.name = field.name;
+      field.attributes.label = label;
       this.updateFormiqueOutput();
     }
   }
 
   updateFieldType(fieldId, type) {
     const field = this.formData.fields.find(f => f.id === fieldId);
+
     if (field) {
       field.type = type;
-      field.name = this.generateFieldName(type);
+
+      const nameSource = field.label || this.generateFieldName(type);
+      field.name = this.generateUniqueFieldName(nameSource, fieldId);
+
       const config = this.formConfig.form_input_types[type];
       field.placeholder = `Enter ${config.display_name.toLowerCase()}`;
-      
+
       field.attributes = {
+        ...field.attributes,
         required: field.required,
-        placeholder: '',
-        help_text: '',
-        label: field.label,
+        placeholder: field.attributes.placeholder || '',
+        help_text: field.attributes.help_text || '',
+        label: field.label || '',
         name: field.name,
-        id: '',
-        validation: {}
+        id: field.attributes.id || '',
+        validation: field.attributes.validation || {}
       };
-      
+
       this.renderFormPreview();
       this.updateFormiqueOutput();
     }
@@ -2818,9 +2851,14 @@ generateFieldName(type) {
     this.formData.fields.forEach((field) => {
       const required = field.required ? '*' : '';
       const config = this.formConfig.form_input_types[field.type];
-      const typeSuffix = field.type !== 'text' ? `:${config.html_type}` : '';
-      
+      const typeSuffix = `:${config.html_type}`;
+
       output += `    - ${field.name}${required}${typeSuffix}\n`;
+
+      if (field.label) {
+        output += `      label: ${JSON.stringify(field.label)}\n`;
+      }
+
       output = this.addAttributesToOutput(field.attributes, output, 6);
     });
     
@@ -2835,7 +2873,7 @@ generateFieldName(type) {
       
       if (value === '' || value === null || value === undefined || 
           (Array.isArray(value) && value.length === 0) ||
-          attr === 'name' || attr === 'required') {
+          attr === 'name' || attr === 'required' || attr === 'label') {
         return;
       }
       
