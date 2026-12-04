@@ -1,6 +1,6 @@
 {
   "name": "@formique/builder",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Self-contained form builder with drag-and-drop and low-code syntax",
   "main": "dist/formique-builder.cjs.js", 
